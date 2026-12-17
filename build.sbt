@@ -12,7 +12,7 @@ enablePlugins(NativeImagePlugin)
 
 // SkillsJars: extract agent Skills with `./sbta extractSkillsJars`
 skillsJarsOutputDir := Some(file(".kiro/skills"))
-libraryDependencies += "com.jamesward" % "skills" % "0.0.32" % Skills
+libraryDependencies += "com.jamesward" % "skills" % "0.0.33" % Skills
 
 // `nativeImage` builds the server as a GraalVM native binary. sbt-native-image downloads GraalVM
 // Community through Coursier, so no local GraalVM is needed. The plugin's Coursier (2.0.3) can't read
@@ -40,7 +40,7 @@ nativeImageOptions ++= Seq(
   "-march=compatibility",
 )
 
-val zioVersion = "2.1.27"
+val zioVersion = "2.1.28"
 
 libraryDependencies ++= Seq(
   "dev.zio" %% "zio"                       % zioVersion,
