@@ -49,7 +49,7 @@ libraryDependencies ++= Seq(
   "dev.zio" %% "zio-logging-slf4j2-bridge" % "2.5.5",
   "com.jamesward" %% "zio-http-mcp"        % "0.16.2",
   "com.jamesward" %% "zio-git"             % "0.0.4",
-  "com.jamesward" %% "zio-http-guard"      % "0.4.0",
+  "com.jamesward" %% "zio-http-guard"      % "0.4.1",
 
   "dev.zio" %% "zio-test"     % zioVersion % Test,
   "dev.zio" %% "zio-test-sbt" % zioVersion % Test,
