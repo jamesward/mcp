@@ -19,4 +19,4 @@ object App extends ZIOAppDefault:
 
   def run =
     ZIO.serviceWithZIO[McpSkillsJars](skills => Server.serve(McpJamesWard.routes(skills)))
-      .provide(serverLayer, McpServer.State.default, Skills.layer, SkillsSource.github, GitHttp.live, Client.default)
+      .provide(serverLayer, McpServer.State.default, Skills.layer, McpJamesWardGuard.layer, SkillsSource.github, GitHttp.live, Client.default)

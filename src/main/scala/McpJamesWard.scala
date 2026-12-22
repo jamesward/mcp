@@ -1,3 +1,4 @@
+import com.jamesward.zio_http_guard.guard.Guard
 import com.jamesward.ziohttp.mcp.*
 import zio.http.*
 import zio.schema.{Schema, derived}
@@ -20,5 +21,6 @@ object McpJamesWard:
   def health(skills: McpSkillsJars): Routes[Any, Response] =
     Routes(Method.GET / "health" -> handler(Response(body = Body.from(Health("ok", skills.entries.size)))))
 
-  def routes(skills: McpSkillsJars): Routes[McpServer.State, Response] =
-    (health(skills) ++ mcpServer(skills).routes) @@ Middleware.requestLogging() @@ AppLogging.requestId
+  // Every route, MCP included, behind the guard (which also logs each request).
+  def routes(skills: McpSkillsJars): Routes[McpServer.State & Guard, Response] =
+    McpJamesWardGuard(health(skills) ++ mcpServer(skills).routes)

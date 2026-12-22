@@ -39,7 +39,7 @@ Full validation (CI runs the same):
 ```
 
 - Dev server: `./sbta dev` (`~Test/runReload`, `AppTest`: text logs) on `http://localhost:8080/`. `PORT` overrides the port. Like production, it reads the skills from GitHub.
-- Tests: `McpJamesWardSpec` serves the fixture skills in `src/test/resources/skills/` (and the unservable one in `src/test/resources/broken-skills/`). `SkillsSourceGitHubSpec` reads github.com/jamesward/skills, so it needs network access. No tests need Docker or paid services.
+- Tests: `McpJamesWardGuardSpec` covers the guard (stub routes behind a built guard, and the real routes on a server, with `X-Forwarded-For`). `McpJamesWardSpec` serves the fixture skills in `src/test/resources/skills/` (and the unservable one in `src/test/resources/broken-skills/`). `SkillsSourceGitHubSpec` reads github.com/jamesward/skills, so it needs network access. No tests need Docker or paid services.
 - Native image: `nativeImage` builds the server as a GraalVM native binary at
   `target/out/jvm/scala-3.10.1/mcp-jamesward/native-image/mcp-jamesward` (about 3 minutes, 3 GB of memory).
   sbt-native-image downloads GraalVM Community into `~/.cache/coursier/jvm/`; its version is
@@ -56,6 +56,7 @@ Full validation (CI runs the same):
 - Heroku app `mcp-jamesward` serving `mcp.jamesward.com`. Buildpacks, in order: `heroku/jvm` (the JDK for sbt during the build), `https://github.com/jamesward/buildpack-scala`, whose native image mode runs `nativeImage` and ships only the binary, at `bin/mcp-jamesward`.
 - `Procfile`: `web: bin/mcp-jamesward -XX:+ExitOnOutOfMemoryError -Djava.net.preferIPv4Stack=true`. A native binary ignores `JAVA_TOOL_OPTIONS`, so the JVM defaults buildpack-scala sets for JVM apps are passed as arguments here. The max heap defaults to 80% of the dyno's memory limit.
 - Logs JSON, one object per line, with `request_id` from `X-Request-ID`, through zio-logging's `consoleJsonLogger` and the SLF4J bridge (`AppLogging`).
+- Guard: zio-http-guard (`McpJamesWardGuard`) is outermost on every route, MCP included, with the request logger inside it (its lines carry `client_ip`, `guard_tier`, `guard_reason`) and `AppLogging.requestId` outside it (so `guard_blocked` lines carry `request_id` too). Detectors: `probe` (`Probe.suspectPath`, judged without `.well-known` segments so MCP OAuth discovery under an endpoint isn't flagged; a `404` that flags the client for `GUARD_FLAG_FOR`) and `client-hints`. No route is budgeted (`NewKeyPerClient`): every request is answered from the skills loaded at startup, with no outbound fetch, parsing of third-party content, model call or storage; add a budget with its own config prefix if a route or MCP tool starts doing such work. `GET /health` is never judged and passes even for a flagged client. Unmatched paths go through a catch-all `404` route inside the guard: zio-http 3.12.0's server joins the served routes to its own (`NettyDriver.addApp`), which drops a middleware's unmatched-path handler, so without that route probes of unrouted paths were never judged. Thresholds, actions and the mode are zio-http-guard's `GUARD_*` config vars (none set on Heroku; defaults apply). Tests: `McpJamesWardGuardSpec`.
 - Runtime metrics (`log-runtime-metrics`): on.
 - Watched by heroku-ops (FACTORY.md "Watched Heroku apps"): log drain, webhook and a probe of `/health`.
 

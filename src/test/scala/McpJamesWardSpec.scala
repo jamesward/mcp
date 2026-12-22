@@ -98,5 +98,6 @@ object McpJamesWardSpec extends ZIOSpecDefault:
       Server.defaultWith(_.onAnyOpenPort),
       Client.default,
       McpServer.State.default,
+      McpJamesWardGuard.layer,
       fixtures,
     ) @@ withLiveClock @@ timeout(2.minutes) @@ sequential
