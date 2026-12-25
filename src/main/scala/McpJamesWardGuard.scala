@@ -9,8 +9,8 @@ import zio.http.*
  *   `404` and flags the client for `GUARD_FLAG_FOR`.
  * - `client-hints` blocks requests whose Chrome client hints contradict their User-Agent.
  *
- * No route budgets new keys (`NewKeyPerClient`): the skills are read once at startup and every request
- * is answered from memory, with no outbound fetch, third-party parsing, model call or storage.
+ * No route budgets new keys (`NewKeyPerClient`): the skills are read in the background (`LiveSkills`) and every
+ * request is answered from memory, with no outbound fetch, third-party parsing, model call or storage.
  *
  * `GET /health` is heroku-ops' probe: no detector judges it and it passes even for a flagged client.
  *

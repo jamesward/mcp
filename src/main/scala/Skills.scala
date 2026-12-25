@@ -10,21 +10,19 @@ object Skills:
   private val Namespace = "jamesward/skills"
 
   /**
-   * Writes the source's skills to a temporary directory, removed when the scope closes, and loads them.
-   * Fails when a skill can't be served (bad frontmatter or over the size limits), so a broken skill
-   * fails startup and the tests instead of silently disappearing. No skills at all is a defect.
+   * Loads the files of a `skills/` directory (through a temporary directory, since the library reads a
+   * SkillsJar's layout). Fails when any skill can't be served (bad frontmatter or over the size limits),
+   * so a broken skill is noticed instead of silently disappearing.
    */
-  val load: ZIO[SkillsSource & Scope, SkillsError, McpSkillsJars] =
-    for
-      files <- ZIO.serviceWithZIO[SkillsSource](_.files)
-      dir   <- tempDir
-      _     <- write(dir.resolve(McpSkillsJars.ResourcePrefix).resolve(Namespace), files)
-      jars  <- McpSkillsJars.load(Chunk(dir)).refineToOrDie[java.io.IOException].mapError(SkillsError.Io(_))
-      _     <- ZIO.fail(SkillsError.NotServable(jars.skipped)).when(jars.skipped.nonEmpty)
-      _     <- ZIO.dieMessage(s"No skills found in ${files.size} files").when(jars.entries.isEmpty)
-    yield jars
-
-  val layer: ZLayer[SkillsSource, SkillsError, McpSkillsJars] = ZLayer.scoped(load)
+  def load(files: Map[String, Chunk[Byte]]): IO[SkillsError, McpSkillsJars] =
+    ZIO.scoped:
+      for
+        dir  <- tempDir
+        _    <- write(dir.resolve(McpSkillsJars.ResourcePrefix).resolve(Namespace), files)
+        jars <- McpSkillsJars.load(Chunk(dir)).refineToOrDie[java.io.IOException].mapError(SkillsError.Io(_))
+        _    <- ZIO.fail(SkillsError.NotServable(jars.skipped)).when(jars.skipped.nonEmpty)
+        _    <- ZIO.fail(SkillsError.NoSkills).when(jars.entries.isEmpty)
+      yield jars
 
   private val tempDir: ZIO[Scope, SkillsError, Path] =
     ZIO.acquireRelease(ZIO.attemptBlockingIO(Files.createTempDirectory("skills")).mapError(SkillsError.Io(_))): dir =>
