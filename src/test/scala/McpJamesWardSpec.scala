@@ -1,3 +1,4 @@
+import com.jamesward.zio_git.hex
 import com.jamesward.ziohttp.mcp.*
 import com.jamesward.ziohttp.mcp.client.*
 import zio.*
@@ -14,7 +15,7 @@ object McpJamesWardSpec extends ZIOSpecDefault:
   // Tests fork with the project root as the working directory.
   private val skillsDir: Path = Paths.get("src/test/resources/skills")
 
-  private val fixtures: ULayer[SkillsSource] = ZLayer.succeed(SkillsSource.Directory(skillsDir))
+  private val liveSkills: IO[SkillsError, LiveSkills] = FakeSkillsSource.make(FakeSkillsSource.good).flatMap(LiveSkills.make)
 
   private val skillNames: Task[Set[String]] =
     ZIO.attemptBlocking:
@@ -33,7 +34,7 @@ object McpJamesWardSpec extends ZIOSpecDefault:
       test("serves every skill from the source"):
         for
           names  <- skillNames
-          skills <- Skills.load
+          skills <- liveSkills
           port   <- Server.install(McpJamesWard.routes(skills))
           client <- connect(port)
           page   <- client.list()
@@ -46,7 +47,7 @@ object McpJamesWardSpec extends ZIOSpecDefault:
       test("a skill's files read back with their content"):
         for
           expected <- ZIO.attemptBlocking(Files.readString(skillsDir.resolve("hello/references/greetings.md")))
-          skills   <- Skills.load
+          skills   <- liveSkills
           port     <- Server.install(McpJamesWard.routes(skills))
           client   <- connect(port)
           uri      <- ZIO.fromEither(McpSkillUri.parse(skillUri("hello")))
@@ -60,28 +61,42 @@ object McpJamesWardSpec extends ZIOSpecDefault:
           refs.flatMap(_.text) == Chunk(expected),
         )
       ,
-      test("GET /health answers 200 with the number of skills"):
+      test("GET /health answers 200 with the number of skills and their commit"):
         for
-          skills   <- Skills.load
+          skills   <- liveSkills
           response <- McpJamesWard.routes(skills).runZIO(Request.get(URL.root / "health"))
           health   <- response.body.to[McpJamesWard.Health]
         yield assertTrue(
           response.status.code == 200,
-          health == McpJamesWard.Health("ok", 2),
+          health == McpJamesWard.Health("ok", 2, FakeSkillsSource.good.hex, None),
         )
       ,
-      test("a skill that can't be served fails the load"):
-        for exit <- Skills.load.provideSome[Scope](ZLayer.succeed(SkillsSource.Directory(Paths.get("src/test/resources/broken-skills")))).exit
-        yield assertTrue(exit match
-          case Exit.Failure(cause) => cause.failureOption.exists:
-              case SkillsError.NotServable(skipped) => skipped.size == 1
-              case _                                => false
-          case Exit.Success(_) => false
-        )
+      test("a connected client sees the skills change when main moves"):
+        for
+          source <- FakeSkillsSource.make(FakeSkillsSource.good)
+          skills <- LiveSkills.make(source)
+          port   <- Server.install(McpJamesWard.routes(skills))
+          client <- connect(port)
+          before <- client.list()
+          _      <- source.moveMain(FakeSkillsSource.fewer) *> skills.refresh
+          after  <- client.list()
+        yield assertTrue(before.skills.size == 2, after.skills.map(_.uri.value) == Chunk(skillUri("hello")))
+      ,
+      test("a plain request reads a skill without a session"):
+        val read = """{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"skill://jamesward/skills/hello/SKILL.md"}}"""
+        for
+          skills   <- liveSkills
+          response <- McpJamesWard.routes(skills).runZIO(
+                        Request.post(URL.root, Body.fromString(read))
+                          .addHeader("Content-Type", "application/json")
+                          .addHeader("Accept", "application/json, text/event-stream")
+                      )
+          body     <- response.body.asString
+        yield assertTrue(response.status.code == 200, body.contains("name: hello"))
       ,
       test("log entries made while handling a request carry its X-Request-ID"):
         for
-          skills <- Skills.load
+          skills <- liveSkills
           routes  = McpJamesWard.routes(skills)
           _      <- routes.runZIO(Request.post(URL.root, Body.empty).addHeader("X-Request-ID", "abc-123"))
           _      <- routes.runZIO(Request.post(URL.root, Body.empty))
@@ -97,7 +112,5 @@ object McpJamesWardSpec extends ZIOSpecDefault:
     ).provideSome[Scope](
       Server.defaultWith(_.onAnyOpenPort),
       Client.default,
-      McpServer.State.default,
       McpJamesWardGuard.layer,
-      fixtures,
     ) @@ withLiveClock @@ timeout(2.minutes) @@ sequential

@@ -1,4 +1,3 @@
-import com.jamesward.ziohttp.mcp.{McpServer, McpSkillsJars}
 import com.jamesward.zio_git.GitHttp
 import zio.*
 import zio.http.*
@@ -18,5 +17,5 @@ object App extends ZIOAppDefault:
             case None       => ZLayer.fail(IllegalArgumentException(s"PORT is not a number: $value"))
 
   def run =
-    ZIO.serviceWithZIO[McpSkillsJars](skills => Server.serve(McpJamesWard.routes(skills)))
-      .provide(serverLayer, McpServer.State.default, Skills.layer, McpJamesWardGuard.layer, SkillsSource.github, GitHttp.live, Client.default)
+    ZIO.serviceWithZIO[LiveSkills](skills => Server.serve(McpJamesWard.routes(skills)))
+      .provide(serverLayer, LiveSkills.layer, McpJamesWardGuard.layer, SkillsSource.github, GitHttp.live, Client.default)

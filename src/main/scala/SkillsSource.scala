@@ -7,39 +7,68 @@ import scala.jdk.CollectionConverters.*
 
 enum SkillsError:
   case Fetch(cause: GitError)
+  case TimedOut
   case Io(cause: IOException)
   case NotServable(skipped: Chunk[com.jamesward.ziohttp.mcp.McpSkillsJarsSkipped])
+  case NoSkills
 
-/** Where the skills come from: every file under a `skills/` directory, keyed by its path in it (`<name>/SKILL.md`). */
+  /** Whether the commit itself is bad, so that reading it again can't help. */
+  def rejectsCommit: Boolean = this match
+    case NotServable(_) | NoSkills      => true
+    case Fetch(_) | TimedOut | Io(_)    => false
+
+/** Where the skills come from: every file under a commit's `skills/` directory, keyed by its path in it (`<name>/SKILL.md`). */
 trait SkillsSource:
-  def files: IO[SkillsError, Map[String, Chunk[Byte]]]
+  /** The newest commit on the main branch. Cheap enough to poll. */
+  def main: IO[SkillsError, ObjectId]
+  /** The newest release's commit. */
+  def latestRelease: IO[SkillsError, ObjectId]
+  def files(commit: ObjectId): IO[SkillsError, Map[String, Chunk[Byte]]]
 
 object SkillsSource:
 
-  // The skills on the main branch of github.com/jamesward/skills.
-  val github: ZLayer[GitHttp, Nothing, SkillsSource] =
-    ZLayer.fromFunction(GitHub(_))
+  // github.com/jamesward/skills
+  val github: ZLayer[GitHttp, SkillsError, SkillsSource] =
+    ZLayer.fromZIO:
+      for
+        git  <- ZIO.service[GitHttp]
+        repo <- ZIO.fromEither(RepoUrl.parse("https://github.com/jamesward/skills.git")).mapError(SkillsError.Fetch(_))
+      yield GitHub(git, repo)
 
-  final case class GitHub(git: GitHttp) extends SkillsSource:
-    def files: IO[SkillsError, Map[String, Chunk[Byte]]] =
-      val fetch =
-        for
-          repo   <- ZIO.fromEither(RepoUrl.parse("https://github.com/jamesward/skills.git"))
-          path   <- ZIO.fromEither(RepoPath.parse("skills")).orDieWith(IllegalArgumentException(_))
-          commit <- git.resolveCommit(repo, Some("main"))
-          _      <- ZIO.logInfo(s"Reading skills from ${repo.base} at ${commit.hex}")
-          files  <- git.readFilesUnder(repo, commit, path)
-        yield files
-      fetch.mapError(SkillsError.Fetch(_))
+  final case class GitHub(git: GitHttp, repo: RepoUrl) extends SkillsSource:
+    // One request that lists the repository's refs (about 8 KB), without any objects.
+    def main: IO[SkillsError, ObjectId] =
+      git.resolveCommit(repo, Some("main")).mapError(SkillsError.Fetch(_))
 
-  /** The files under a local directory, for development and tests. */
-  final case class Directory(dir: Path) extends SkillsSource:
-    def files: IO[SkillsError, Map[String, Chunk[Byte]]] =
-      ZIO.attemptBlockingIO:
-        val stream = Files.walk(dir)
-        try
-          stream.iterator().asScala.filter(Files.isRegularFile(_)).map: file =>
-            dir.relativize(file).iterator().asScala.mkString("/") -> Chunk.fromArray(Files.readAllBytes(file))
-          .toMap
-        finally stream.close()
-      .mapError(SkillsError.Io(_))
+    def latestRelease: IO[SkillsError, ObjectId] =
+      git.refs(repo).flatMap: refs =>
+        val newest = newestRelease(refs.tags.map(_.name))
+        ZIO.fromOption(newest.flatMap(tag => refs.resolveToCommit(RefName(s"refs/tags/$tag"))))
+          .orElseFail(GitError.RefNotFound("skills-X.Y.Z"))
+      .mapError(SkillsError.Fetch(_))
+
+    def files(commit: ObjectId): IO[SkillsError, Map[String, Chunk[Byte]]] =
+      for
+        path  <- ZIO.fromEither(RepoPath.parse("skills")).orDieWith(IllegalArgumentException(_))
+        _     <- ZIO.logInfo(s"Reading skills from ${repo.base} at ${commit.hex}")
+        files <- git.readFilesUnder(repo, commit, path).mapError(SkillsError.Fetch(_))
+      yield files
+
+  private val ReleaseTag = """skills-(\d{1,9})\.(\d{1,9})\.(\d{1,9})""".r
+
+  /** The newest `skills-X.Y.Z` tag, by version. */
+  def newestRelease(tags: List[String]): Option[String] =
+    tags.collect { case tag @ ReleaseTag(major, minor, patch) => (major.toInt, minor.toInt, patch.toInt) -> tag }
+      .maxByOption(_._1)
+      .map(_._2)
+
+  /** The files under a local directory. */
+  def directory(dir: Path): IO[SkillsError, Map[String, Chunk[Byte]]] =
+    ZIO.attemptBlockingIO:
+      val stream = Files.walk(dir)
+      try
+        stream.iterator().asScala.filter(Files.isRegularFile(_)).map: file =>
+          dir.relativize(file).iterator().asScala.mkString("/") -> Chunk.fromArray(Files.readAllBytes(file))
+        .toMap
+      finally stream.close()
+    .mapError(SkillsError.Io(_))

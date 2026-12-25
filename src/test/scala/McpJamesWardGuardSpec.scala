@@ -1,11 +1,8 @@
 import com.jamesward.zio_http_guard.guard.Guard
-import com.jamesward.ziohttp.mcp.McpServer
 import zio.*
 import zio.http.*
 import zio.test.*
 import zio.test.TestAspect.*
-
-import java.nio.file.Paths
 
 object McpJamesWardGuardSpec extends ZIOSpecDefault:
 
@@ -27,9 +24,6 @@ object McpJamesWardGuardSpec extends ZIOSpecDefault:
     request
       .addHeader(Header.UserAgent.name, "Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36")
       .addHeader("Sec-CH-UA", "\"Google Chrome\";v=\"99\"")
-
-  private val fixtures: ULayer[SkillsSource] =
-    ZLayer.succeed(SkillsSource.Directory(Paths.get("src/test/resources/skills")))
 
   override def spec =
     suite("McpJamesWardGuard")(
@@ -67,7 +61,7 @@ object McpJamesWardGuardSpec extends ZIOSpecDefault:
           ZIO.fromEither(URL.decode(s"http://localhost:$port$path")).flatMap: url =>
             Client.batched(Request.get(url).addHeader("X-Forwarded-For", "10.0.0.7").addHeader("X-Request-ID", id)).map(_.status.code)
         for
-          skills  <- Skills.load
+          skills  <- FakeSkillsSource.make(FakeSkillsSource.good).flatMap(LiveSkills.make)
           port    <- Server.install(McpJamesWard.routes(skills))
           probe   <- get(port, "/.env", "probe-1")
           health  <- get(port, "/health", "health-1")
@@ -86,5 +80,5 @@ object McpJamesWardGuardSpec extends ZIOSpecDefault:
             served.forall(_.get("client_ip").contains("10.0.0.7")),
             served.forall(_.get("guard_tier").contains("Confirmed")),
           )
-      .provideSome[Scope](Server.defaultWith(_.onAnyOpenPort), Client.default, McpServer.State.default, McpJamesWardGuard.layer, fixtures),
+      .provide(Server.defaultWith(_.onAnyOpenPort), Client.default, McpJamesWardGuard.layer),
     ) @@ withLiveClock @@ timeout(1.minute)
