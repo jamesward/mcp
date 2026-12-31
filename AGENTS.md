@@ -62,6 +62,15 @@ Full validation (CI runs the same):
 - Runtime metrics (`log-runtime-metrics`): on.
 - Watched by heroku-ops (FACTORY.md "Watched Heroku apps"): log drain, webhook and a probe of `/health`.
 
+## Hostile input
+
+Adversarial review 2026-12 (read of `src/main`, no code change). What the next change must keep:
+
+- Every request is answered from the skills in memory. The only outbound fetch is `LiveSkills`' poll of github.com/jamesward/skills (a fixed URL, 45-second timeout, never built from a request), so no request can trigger fetching, parsing of third-party content, a model call or storage. A route or MCP tool that does any of those needs a guard budget.
+- The skills' source is the owner's repository: content is read whole into memory, but `McpSkillsJars` limits (frontmatter, size) reject a commit that can't be served, and the previous skills stay live.
+- `Probe.suspectPath` ignores `.well-known` segments only so OAuth discovery works; `/health` is the only path exempt from the detectors.
+- Open (not verified, no fix): the request body cap is zio-http's server default (`Server.default`); set it explicitly if a route starts accepting larger bodies.
+
 ## Maintenance routine
 
 `.factory/MAINTENANCE.md`.
