@@ -48,8 +48,8 @@ object McpJamesWardGuard:
 
   /**
    * `routes` behind the guard (which adds a `404` for every path they don't serve, so it judges those
-   * too), with the request logger (and what identifies a client) inside it, so the request-served line
-   * carries the guard's annotations, and the request id outermost, so that line and the guard's `guard_blocked` lines carry `request_id`.
+   * too), with the defect log and the request logger (and what identifies a client) inside it, so their lines
+   * carry the guard's annotations, and the request id outermost, so that line and the guard's `guard_blocked` lines carry `request_id`.
    */
   def apply[Env, Err](routes: Routes[Env, Err]): Routes[Env & Guard, Err] =
-    routes @@ Middleware.requestLogging(loggedRequestHeaders = ClientId.identifyingHeaders) @@ Guard.fromEnvironment @@ AppLogging.requestId
+    routes @@ AppLogging.logDefects @@ Middleware.requestLogging(loggedRequestHeaders = ClientId.identifyingHeaders) @@ Guard.fromEnvironment @@ AppLogging.requestId

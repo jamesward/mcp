@@ -56,6 +56,26 @@ object McpJamesWardGuardSpec extends ZIOSpecDefault:
           blocked <- text(routes, contradictoryHints(from("10.0.0.6", Path.root / "page")))
         yield assertTrue(flagged == "healthy", hints == "healthy", after == "page", blocked != "page")
       ,
+      test("a request's defect is one ERROR with its cause, request_id and client_ip, answered 500 and in the request log"):
+        val routes  = McpJamesWardGuard(Routes(Method.GET / "boom" -> handler(ZIO.dieMessage("boom").as(Response.ok))))
+        val request = from("10.0.0.8", Path.root / "boom").addHeader("X-Request-ID", "boom-1")
+        for
+          guard    <- McpJamesWardGuard.make
+          response <- routes.runZIO(request).provideSomeLayer[Scope](ZLayer.succeed(guard))
+          output   <- ZTestLogger.logOutput
+        yield
+          // plain values only, as below
+          val errors = output.filter(_.logLevel.label == "ERROR")
+          val dies   = errors.map(_.cause.isDie)
+          val logged = (errors ++ output.filter(_.message() == "Http request served")).map(_.annotations)
+          assertTrue(
+            response.status.code == 500,
+            dies == Chunk(true),
+            logged.map(_.get("request_id")) == Chunk(Some("boom-1"), Some("boom-1")),
+            logged.map(_.get("client_ip")) == Chunk(Some("10.0.0.8"), Some("10.0.0.8")),
+            logged.last.get("status_code").contains("500"),
+          )
+      ,
       test("the server guards every path and its log entries carry request_id and the guard's annotations"):
         def get(port: Int, path: String, id: String): ZIO[Client, Throwable, Int] =
           ZIO.fromEither(URL.decode(s"http://localhost:$port$path")).flatMap: url =>

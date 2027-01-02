@@ -20,6 +20,11 @@ object AppLogging:
       req.headers.get("X-Request-ID").map(LogAnnotation("request_id", _)).toSet
     )
 
+  // Logs a handler's defect (ERROR, with its cause) and answers 500, as zio-http does, but inside the middleware applied after
+  // it: zio-http logs it outside all of them, without their annotations (`request_id`, the guard's `client_ip`).
+  val logDefects: Middleware[Any] = new Middleware[Any]:
+    def apply[Env, Err](routes: Routes[Env, Err]): Routes[Env, Err] = routes.transform(_.sandbox)
+
   private def build(console: ZLayer[Any, Nothing, Unit]): ZLayer[Any, Nothing, Unit] =
     Runtime.removeDefaultLoggers >>> console >>> Slf4jBridge.init(LogFilter.logLevel(LogLevel.Info))
 

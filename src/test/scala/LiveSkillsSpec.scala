@@ -1,5 +1,5 @@
 import FakeSkillsSource.*
-import com.jamesward.zio_git.{ObjectId, given}
+import com.jamesward.zio_git.{GitError, ObjectId, given}
 import zio.*
 import zio.test.*
 import zio.test.TestAspect.*
@@ -86,6 +86,42 @@ object LiveSkillsSpec extends ZIOSpecDefault:
           _      <- (poll *> live.state).repeatUntil(_.commit == fewer)
           up     <- snapshot(live)
         yield assertTrue(down == (good, 2, None), up == (fewer, 1, None))
+      ,
+      test("a poll that hits a defect is logged at ERROR with its cause, and polling goes on"):
+        def levels(entries: Chunk[ZTestLogger.LogEntry]) = entries.map(_.logLevel.label).toSet
+        for
+          source <- FakeSkillsSource.make(main = good)
+          answer <- Ref.make[IO[SkillsError, ObjectId]](source.main)
+          flaky   = new SkillsSource:
+                      def main: IO[SkillsError, ObjectId] = answer.get.flatten
+                      def latestRelease: IO[SkillsError, ObjectId] = source.latestRelease
+                      def files(commit: ObjectId): IO[SkillsError, Map[String, Chunk[Byte]]] = source.files(commit)
+          live   <- LiveSkills.polling(flaky)
+          logged  = ZTestLogger.logOutput.map(_.filter(_.message().startsWith("Checking jamesward/skills failed")))
+          // Until this many polls have failed: the clock moves, but a poll runs on its own fiber.
+          failed  = (count: Int) => (TestClock.adjust(LiveSkills.PollInterval) *> logged).repeatUntil(_.size >= count)
+          _      <- answer.set(ZIO.fail(SkillsError.Fetch(GitError.HttpError(503, "fake"))))
+          passes <- failed(1)
+          _      <- answer.set(ZIO.dieMessage("boom"))
+          dies   <- failed(passes.size + 2).map(_.drop(passes.size + 1))
+          _      <- answer.set(ZIO.succeed(fewer))
+          _      <- (TestClock.adjust(LiveSkills.PollInterval) *> Live.live(ZIO.sleep(20.millis)) *> live.state).repeatUntil(_.commit == fewer)
+        yield assertTrue(levels(passes) == Set("WARN"), levels(dies) == Set("ERROR"), dies.forall(_.cause.isDie))
+      ,
+      test("files that can't be fetched are WARN when GitHub is down, ERROR when it has no such commit"):
+        for
+          source <- FakeSkillsSource.make(main = good)
+          live   <- LiveSkills.make(source)
+          _      <- source.moveMain(missing) *> live.refresh
+          logged <- ZTestLogger.logOutput.map(_.filter(_.message().startsWith("Can't serve")).map(_.logLevel.label))
+          levels  = List[SkillsError](
+                      SkillsError.TimedOut,
+                      SkillsError.Fetch(GitError.Transport(java.io.IOException("reset"))),
+                      SkillsError.Fetch(GitError.HttpError(503, "fake")),
+                      SkillsError.Fetch(GitError.HttpError(404, "fake")),
+                      SkillsError.NoSkills,
+                    ).map(_.logLevel.label)
+        yield assertTrue(logged == Chunk("ERROR"), levels == List("WARN", "WARN", "WARN", "ERROR", "ERROR"))
       ,
       test("the newest release is the highest version, not the last tag"):
         assertTrue(

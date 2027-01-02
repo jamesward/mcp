@@ -1,5 +1,5 @@
 import com.jamesward.zio_git.{ObjectId, hex, given}
-import com.jamesward.ziohttp.mcp.*
+import com.jamesward.ziohttp.mcp.{LogLevel as _, *}
 import zio.*
 
 /**
@@ -26,15 +26,18 @@ final class LiveSkills private (source: SkillsSource, ref: Ref[LiveSkills.State]
   private def update(commit: ObjectId): IO[SkillsError, Unit] =
     source.files(commit).flatMap(Skills.load).foldZIO(
       error =>
-        ZIO.logError(s"Can't serve jamesward/skills at ${commit.hex}, keeping the current skills: $error") *>
+        ZIO.logLevel(error.logLevel)(ZIO.log(s"Can't serve jamesward/skills at ${commit.hex}, keeping the current skills: $error")) *>
           ref.update(_.copy(rejected = Some(commit)))
             .when(error.rejectsCommit).unit,
       skills => ref.set(State(commit, skills, rejected = None)) *> ZIO.logInfo(s"Serving jamesward/skills at ${commit.hex}"),
     )
 
+  // Handles the whole cause, so that a defect is logged (ERROR) and the polling goes on.
   private val poll: UIO[Unit] =
     refresh.timeoutFail(SkillsError.TimedOut)(PollTimeout)
-      .catchAllCause(cause => ZIO.logWarningCause("Checking jamesward/skills failed, keeping the current skills", cause))
+      .catchAllCause: cause =>
+        val level = if cause.isDie then LogLevel.Error else cause.failureOption.fold(LogLevel.Warning)(_.logLevel)
+        ZIO.logLevel(level)(ZIO.logCause("Checking jamesward/skills failed, keeping the current skills", cause))
 
   val resources: McpResourceSource[Any] = new McpResourceSource[Any]:
     def listResources(ctx: McpToolContext): UIO[Chunk[ResourceDefinition]] =

@@ -17,6 +17,12 @@ enum SkillsError:
     case NotServable(_) | NoSkills      => true
     case Fetch(_) | TimedOut | Io(_)    => false
 
+  /** WARN for trouble that passes by itself (GitHub or the network), ERROR for what stays until someone fixes it. */
+  def logLevel: LogLevel = this match
+    case TimedOut | Fetch(GitError.Transport(_)) => LogLevel.Warning
+    case Fetch(GitError.HttpError(status, _)) if status >= 500 || status == 429 || status == 408 => LogLevel.Warning
+    case _ => LogLevel.Error
+
 /** Where the skills come from: every file under a commit's `skills/` directory, keyed by its path in it (`<name>/SKILL.md`). */
 trait SkillsSource:
   /** The newest commit on the main branch. Cheap enough to poll. */
